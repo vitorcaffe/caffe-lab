@@ -1,4 +1,5 @@
 // Busca ao vivo, feita pelo navegador de quem visita. Usa a Wikipédia porque é aberta e não pede chave secreta.
+import { AMAZON_TAG } from './config.js';
 const mem = new Map();
 const api = (lang, q) => {
   const c = new AbortController(), t = setTimeout(() => c.abort(), 9000);
@@ -24,3 +25,6 @@ export function lookup(title, query) {
 }
 export const gShop = q => `https://www.google.com/search?${new URLSearchParams({ tbm: 'shop', hl: 'pt-BR', gl: 'br', q })}`;
 export const gWeb = q => `https://www.google.com/search?${new URLSearchParams({ hl: 'pt-BR', gl: 'br', q })}`;
+const AMZ = { gpu: 'placa de vídeo ', cpu: 'processador ', ram: 'memória ' };
+/** Busca da peça na Amazon com o código de associado. Sem código, devolve '' e o botão não aparece. */
+export const amazon = (part, q, tag = AMAZON_TAG) => tag ? `https://www.amazon.com.br/s?${new URLSearchParams({ k: (AMZ[part] || '') + q.replace(/\s*\([^)]*\)/g, ''), tag })}` : '';

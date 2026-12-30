@@ -84,3 +84,4 @@ dialog.share{width:min(820px,calc(100vw - 24px))}dialog.share[open]{display:grid
 }
 @media(prefers-reduced-motion:reduce){*{transition-duration:.01ms!important;animation-duration:.01ms!important}}
 @media(max-width:380px){#top{flex-wrap:wrap}#top nav{flex:1 1 100%}#top nav .btn{flex:1 1 auto}}
+.ad{max-width:64ch;margin:0 0 12px}.buyl{display:flex;flex-wrap:wrap;gap:0 16px}.buyl .link{font-size:14px}.plan .buyl{margin:2px 0 0}.btn.amz{white-space:normal;text-align:center}

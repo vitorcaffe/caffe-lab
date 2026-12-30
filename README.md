@@ -26,6 +26,7 @@ O Google encerra em 1º de janeiro de 2027 a API que permitiria mostrar resultad
 
 - Nome do site e da marca: `src/config.js` e os textos no topo de `index.html`.
 - Peças, preços, jogos e trabalhos: `src/data.js`.
+- Código de associado da Amazon: `AMAZON_TAG` em `src/config.js`. Deixe vazio para tirar os botões da Amazon.
 - Depois de mudar algo em `src/`, rode `npm install` e `npm run build`.
 
 Personagens originais: Pino (capacitor), Ohm (símbolo da resistência) e Fita (cabo flat).
