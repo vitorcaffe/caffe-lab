@@ -1,0 +1,2 @@
+/** xícara do CAFFE LAB: f vai de 0 (vazia) a 1 (cheia) */
+export const xicara = f => `<svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true"><defs><clipPath id="cp"><path d="M9 14h25v17a8 8 0 0 1-8 8h-9a8 8 0 0 1-8-8z"/></clipPath></defs><rect class="fillc" clip-path="url(#cp)" x="8" y="${39 - f * 23}" width="28" height="26"/><path d="M9 14h25v17a8 8 0 0 1-8 8h-9a8 8 0 0 1-8-8zM34 18h3a5 5 0 0 1 0 11h-3M7 43h29" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;

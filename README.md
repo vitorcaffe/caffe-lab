@@ -22,11 +22,27 @@ Endereço, depois de publicado: https://vitorcaffe.github.io/caffe-lab/
 
 O Google encerra em 1º de janeiro de 2027 a API que permitiria mostrar resultados dele dentro do site.
 
+## Contador de visitas e cliques
+
+Usa o GoatCounter, sem cookies. O painel fica em https://vitorcaffe.github.io/caffe-lab/painel.html e quem tiver o endereço consegue abrir.
+Para o painel funcionar, marque "Allow adding visitor counts on your website" nas configurações do GoatCounter.
+
+| Nome no GoatCounter | O que conta |
+|---|---|
+| `/caffe-lab` | Visitas |
+| `analise` | Análises do próprio PC |
+| `amazon` e `amazon-gpu`, `amazon-cpu`... | Cliques na Amazon, no total e por peça |
+| `compartilhar` | Link do PC enviado ou copiado |
+| `desafio` | Visitas que chegaram por um link de desafio |
+
+O número de PCs analisados aparece na entrada do site a partir de 100 (`CONTADOR_MIN`).
+
 ## Mudar alguma coisa
 
 - Nome do site e da marca: `src/config.js` e os textos no topo de `index.html`.
 - Peças, preços, jogos e trabalhos: `src/data.js`.
 - Código de associado da Amazon: `AMAZON_TAG` em `src/config.js`. Deixe vazio para tirar os botões da Amazon.
+- Contador: `GOATCOUNTER` em `src/config.js`, com o nome da conta no GoatCounter. Vazio desliga tudo.
 - Depois de mudar algo em `src/`, rode `npm install` e `npm run build`.
 
 Personagens originais: Pino (capacitor), Ohm (símbolo da resistência) e Fita (cabo flat).

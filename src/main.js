@@ -1,14 +1,16 @@
-import { SITE, MARCA, AMAZON_TAG } from './config.js';
+import { SITE, MARCA, AMAZON_TAG, GOATCOUNTER, CONTADOR_MIN } from './config.js';
 import { GPUS, CPUS, GAMES, WORKS, RES, PARTS, PART_INFO, COOLERS, SOCKETS, PRICE_DATE } from './data.js';
 import { findPart, parsePaste, resolve, verdicts, options, fps, target, ramFor, tidyPlan, planItems, fmtGb, short, wikiTitle } from './engine.js';
 import { lookup, gShop, gWeb, amazon } from './live.js';
 import { createStage } from './scene.js';
+import { visita, evento, total } from './metrics.js';
+import { xicara } from './xicara.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = v => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const ui = $('#ui'), body = document.body, dlg = $('#dlg'), bubble = $('#bubble');
-const amz = (part, q, text = 'Ver na Amazon', cls = 'link') => AMAZON_TAG ? `<a class="${cls}" href="${esc(amazon(part, q))}" target="_blank" rel="sponsored noopener">${text}</a>` : '';
+const amz = (part, q, text = 'Ver na Amazon', cls = 'link') => AMAZON_TAG ? `<a class="${cls}" href="${esc(amazon(part, q))}" target="_blank" rel="sponsored noopener" data-amz="${part}">${text}</a>` : '';
 const adNote = () => AMAZON_TAG ? `<p class="fine ad"><b>Publicidade.</b> Os links da Amazon podem render comissão para a ${MARCA}, sem custo extra para você. Os preços daqui são referências de lojas brasileiras, não da Amazon.</p>` : '';
 const NAMES = { pino: 'Pino', ohm: 'Ohm', fita: 'Fita' };
 const EMPTY = { cpu: '', gpu: '', ram: 0, ramType: '', ssdKind: '', ssdGb: 0, psu: '', cooler: '', res: '', hz: 0 };
@@ -77,7 +79,11 @@ function intro() {
     <div class="row"><button class="btn big" data-a="start">Montar meu PC</button>${r ? '<button class="btn ghost big" data-a="seeRival">Ver o PC do desafio</button>' : saved ? '<button class="btn ghost big" data-a="resume">Continuar com o meu último</button>' : '<button class="btn ghost big" data-a="example">Ver um exemplo</button>'}</div>
   </section>${foot()}`;
 }
-const foot = () => `<footer class="foot">Criado por <b>${MARCA}</b><button class="link" data-a="about">Como calculamos</button></footer>`;
+const foot = () => `<footer class="foot">Criado por <b>${MARCA}</b><button class="link" data-a="about">Como calculamos</button><span class="served" id="served">${served()}</span></footer>`;
+// ---------- contador da entrada: PCs analisados, só quando o número já é bonito de mostrar ----------
+let servedN = 0;
+const served = () => (servedN >= CONTADOR_MIN ? `${xicara(0.8)}<span><b>${servedN.toLocaleString('pt-BR')}</b> PCs já analisados</span>` : '');
+if (GOATCOUNTER) total('analise').then(n => { servedN = n; const e = $('#served'); if (e) e.innerHTML = served(); }).catch(() => { /* sem número, sem problema */ });
 
 // ---------- formulário ----------
 const seg = (name, val, opts, label) => `<fieldset class="seg"><legend>${label}</legend><div>${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}" ${String(val) === String(v) ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div></fieldset>`;
@@ -179,7 +185,7 @@ function calc(plan = S.plan) { const pc = resolve(S.setup, plan); return { pc, .
 function screenText(pc) { const g = S.goal.games.length && GAMES.find(x => x.id === (S.goal.games.includes(S.shown) ? S.shown : S.goal.games[0])), f = g && fps(g, pc, S.goal); return f && S.step !== 'form' ? [String(f.v), 'fps', g.name] : [String(pc.monitor.hz), 'Hz', RES[pc.monitor.res].name]; }
 async function analyze() {
   if (!S.goal.games.length && !S.goal.works.length) { $('#err').textContent = 'Escolha pelo menos um jogo ou um trabalho.'; return; }
-  S.plan = {}; S.visiting = false; store.set('pc', { setup: S.setup, goal: S.goal }); await scan();
+  S.plan = {}; S.visiting = false; store.set('pc', { setup: S.setup, goal: S.goal }); evento('analise', 'Analisou o próprio PC'); await scan();
 }
 async function scan() {
   const { pc } = calc({}); body.dataset.step = 'scan'; S.step = 'scan'; hideBubble(); stage.mode('lab'); stage.focus(null); stage.build(pc, screenText(pc), true); $('#top').innerHTML = '';
@@ -212,7 +218,7 @@ function lab() {
    ${games.length ? `<ul class="fps">${games.slice(0, 5).map(g => fpsRow(g, c.pc, n ? base.pc : null)).join('')}</ul>` : `<p class="fps none">Análise feita para: ${WORKS.filter(w => S.goal.works.includes(w.id)).map(w => w.name.toLowerCase()).join(', ')}.</p>`}
    <div class="tools"><label>Meta<select data-q="res" aria-label="Resolução da meta">${Object.entries(RES).map(([k, v]) => `<option value="${k}" ${S.goal.res === k ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label><label><select data-q="hz" aria-label="Quadros por segundo da meta">${[60, 75, 144, 180, 240].map(h => `<option ${S.goal.hz === h ? 'selected' : ''} value="${h}">${h} fps</option>`).join('')}</select></label><button class="btn ghost" data-a="explode" aria-pressed="false">Desmontar</button>${S.rival && !S.visiting ? '<button class="btn ghost" data-a="duel">Ver duelo</button>' : ''}</div></div></section>`;
 }
-const cupSvg = n => `<svg viewBox="0 0 48 48" width="48" height="48" aria-hidden="true"><defs><clipPath id="cp"><path d="M9 14h25v17a8 8 0 0 1-8 8h-9a8 8 0 0 1-8-8z"/></clipPath></defs><rect class="fillc" clip-path="url(#cp)" x="8" y="${39 - (n / 13) * 23}" width="28" height="26"/><path d="M9 14h25v17a8 8 0 0 1-8 8h-9a8 8 0 0 1-8-8zM34 18h3a5 5 0 0 1 0 11h-3M7 43h29" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
+const cupSvg = n => xicara(n / 13);
 function fpsRow(g, pc, before) {
   const f = fps(g, pc, S.goal), t = target(g, S.goal), b = before && fps(g, before, S.goal); if (!f) return `<li><span>${esc(g.name)}</span><b>?</b></li>`;
   const p = Math.min(1, f.v / t), diff = b && f.v !== b.v; return `<li class="${p >= 0.95 ? 'hit' : ''}"><button data-game="${g.id}" title="Mostrar no monitor. Meta: ${t} fps"><span>${esc(g.name)}</span><b>${diff ? `<s>${b.v}</s> ` : ''}${f.v}<small> fps</small></b><i class="bar"><u style="transform:scaleX(${p})"></u></i></button></li>`;
@@ -306,7 +312,7 @@ function planDlg() {
 }
 function cupDlg() { const p = power(calc().pc); open(`<h2>${p ? `${p.name}, intensidade ${p.n}` : 'Intensidade'}</h2><p>${p ? p.line + ' ' : 'Falta reconhecer o processador ou a placa de vídeo. '}A intensidade vai de 1 a 13, como no café, e mede a força do PC inteiro. A placa de vídeo pesa 60%, o processador 25%, a memória 10% e o armazenamento 5%.</p><ol class="cups">${CUPS.map((c, i) => `<li class="${p?.name === c[1] ? 'on' : ''}">${cupSvg(Math.max(1, c[0] + 1))}<b>${c[1]}</b><small>${Math.max(1, c[0])} a ${(CUPS[i + 1]?.[0] ?? 14) - 1}</small></li>`).join('')}</ol>`); }
 function howDlg() { open(`<h2>Como descobrir as suas peças</h2><ol class="how"><li>Aperte <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Esc</kbd>. Abre o Gerenciador de Tarefas.</li><li>Clique na aba <b>Desempenho</b>.</li><li>Em <b>CPU</b>, o nome do processador aparece no canto de cima. Em <b>GPU</b>, o da placa de vídeo. Em <b>Memória</b>, a quantidade.</li><li>A potência da fonte só aparece na etiqueta dela, dentro do gabinete. Se não achar, deixe “Não sei”.</li></ol>`); }
-function aboutDlg() { open(`<h2>Como calculamos</h2><p><b>Força das peças.</b> Usamos as tabelas de comparação do Tom's Hardware de outubro de 2026. Peças antigas foram convertidas para a mesma escala ou estimadas.</p><p><b>FPS.</b> É uma estimativa em qualidade alta, sem DLSS, FSR ou geração de quadros. O valor real muda com o cenário, a versão do jogo e os ajustes. Em jogos de campanha, a meta para em 90 fps.</p><p><b>Preços.</b> São referências vistas em lojas brasileiras até ${PRICE_DATE}, guardadas no site. O preço de agora está no botão do Google.</p><p><b>Internet.</b> O texto e a foto de cada peça vêm da Wikipédia na hora em que você abre. O Google abre em outra aba, com a busca pronta.</p>${AMAZON_TAG ? `<p><b>Links da Amazon.</b> Como participante do Programa de Associados da Amazon, somos remunerados pelas compras qualificadas. A comissão não muda a ordem nem a escolha das peças.</p>` : ''}<p><b>Seus dados.</b> O setup fica só no seu navegador e no link que você decidir compartilhar.</p><p class="fine">Nomes de produtos e jogos pertencem aos seus donos. Este site não tem ligação com eles. Pino, Ohm e Fita são personagens originais da ${MARCA}.</p>`); }
+function aboutDlg() { open(`<h2>Como calculamos</h2><p><b>Força das peças.</b> Usamos as tabelas de comparação do Tom's Hardware de outubro de 2026. Peças antigas foram convertidas para a mesma escala ou estimadas.</p><p><b>FPS.</b> É uma estimativa em qualidade alta, sem DLSS, FSR ou geração de quadros. O valor real muda com o cenário, a versão do jogo e os ajustes. Em jogos de campanha, a meta para em 90 fps.</p><p><b>Preços.</b> São referências vistas em lojas brasileiras até ${PRICE_DATE}, guardadas no site. O preço de agora está no botão do Google.</p><p><b>Internet.</b> O texto e a foto de cada peça vêm da Wikipédia na hora em que você abre. O Google abre em outra aba, com a busca pronta.</p>${AMAZON_TAG ? `<p><b>Links da Amazon.</b> Como participante do Programa de Associados da Amazon, somos remunerados pelas compras qualificadas. A comissão não muda a ordem nem a escolha das peças.</p>` : ''}<p><b>Seus dados.</b> O setup fica guardado no seu navegador e vai no link que você decidir compartilhar. O nome da peça pode ir para a Wikipédia, que traz a foto e o texto, e para o Google ou a Amazon quando você clica nos botões deles.${GOATCOUNTER ? ' Contamos visitas e cliques com o GoatCounter, sem cookies. Ele não recebe o seu setup.' : ''}</p><p class="fine">Nomes de produtos e jogos pertencem aos seus donos. Este site não tem ligação com eles. Pino, Ohm e Fita são personagens originais da ${MARCA}.</p>`); }
 function duelDlg() {
   const a = calc({}).pc, b = resolve(S.rival.setup), pa = power(a), pb = power(b), row = (t, x, y, f = v => v.toLocaleString('pt-BR')) => `<tr><td class="${x > y ? 'w' : ''}">${x == null ? '?' : f(x)}</td><th scope="row">${t}</th><td class="${y > x ? 'w' : ''}">${y == null ? '?' : f(y)}</td></tr>`;
   const t = !pa || !pb ? 'Falta uma peça na base para decidir' : pa.n === pb.n ? 'Empate. Alguém vai ter que fazer upgrade' : pa.n > pb.n ? 'O seu PC ganhou' : 'O PC do desafio ganhou';
@@ -331,12 +337,13 @@ async function shareDlg() {
   const pw = power(calc({}).pc); if (body.classList.contains('exploded')) A.explode(null, $('[data-a=explode]')); open(`<div id="cardbox"></div><div><h2>Compartilhar o meu PC</h2><p>Quem abrir o link vê o seu PC e pode desafiar com o próprio.</p><div class="row"><button class="btn" data-a="doShare">Compartilhar</button><button class="btn ghost" data-a="copyLink">Copiar o link</button><a class="btn ghost" id="dl" download="meu-pc-caffe-lab.png">Baixar a imagem</a></div><p class="fine" id="smsg" role="status"></p></div>`, 'share');
   await new Promise(r => setTimeout(r, 900)); const cv = await card(); S.blob = await new Promise(r => cv.toBlob(r, 'image/png')); if (S.cardUrl) URL.revokeObjectURL(S.cardUrl); S.cardUrl = URL.createObjectURL(S.blob); const b = $('#cardbox'); if (b) { b.innerHTML = `<img src="${S.cardUrl}" alt="Cartão com o seu PC${pw ? `, ${pw.name}, intensidade ${pw.n}` : ''}">`; $('#dl').href = S.cardUrl; }
 }
+const shared = () => evento('compartilhar', 'Compartilhou o PC');
 async function doShare() {
   const pw = power(calc({}).pc), text = `Meu PC é um ${pw ? `${pw.name}, intensidade ${pw.n}` : 'mistério'}. E o seu?`, url = shareUrl(), file = S.blob && new File([S.blob], 'meu-pc-caffe-lab.png', { type: 'image/png' });
-  try { if (file && navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file], text: `${text} ${url}` }); if (navigator.share) return await navigator.share({ title: SITE, text, url }); } catch (e) { if (e.name === 'AbortError') return; }
-  copy(`${text} ${url}`, 'Texto e link copiados. Agora é só colar na conversa.');
+  try { if (file && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], text: `${text} ${url}` }); return shared(); } if (navigator.share) { await navigator.share({ title: SITE, text, url }); return shared(); } } catch (e) { if (e.name === 'AbortError') return; }
+  if (await copy(`${text} ${url}`, 'Texto e link copiados. Agora é só colar na conversa.')) shared();
 }
-async function copy(t, ok) { const m = $('#smsg') || $('#live'); try { await navigator.clipboard.writeText(t); m.textContent = ok; } catch { prompt2(t); } }
+async function copy(t, ok) { const m = $('#smsg') || $('#live'); try { await navigator.clipboard.writeText(t); m.textContent = ok; return true; } catch { prompt2(t); return false; } }
 function prompt2(t) { const m = $('#smsg'); if (m) m.innerHTML = `Copie daqui: <input readonly value="${esc(t)}" onfocus="this.select()">`; }
 
 // ---------- ações ----------
@@ -346,7 +353,7 @@ const A = {
   resume() { const p = store.get('pc'); if (!p?.setup?.cpu) return A.start(); S.setup = { ...EMPTY, ...p.setup }; S.goal = { games: [], works: [], res: '1080p', hz: 60, ...p.goal }; S.plan = {}; scan(); },
   seeRival() { S.setup = { ...S.rival.setup }; S.goal = structuredClone(S.rival.goal); if (!S.goal.games.length && !S.goal.works.length) S.goal.games = ['cs2']; S.plan = {}; S.example = true; S.visiting = true; scan(); },
   explode(e, b) { const v = !body.classList.contains('exploded'); body.classList.toggle('exploded', v); stage.explode(v); b.setAttribute('aria-pressed', String(v)); b.textContent = v ? 'Montar de volta' : 'Desmontar'; },
-  copyLink() { copy(shareUrl(), 'Link copiado.'); },
+  async copyLink() { if (await copy(shareUrl(), 'Link copiado.')) shared(); },
   copyPlan(e, b) { const l = planItems(S.plan).map(o => `${PART_INFO[o.part].name}: ${o.name}${o.note ? ` (${o.note})` : ''}${o.cost ? ` (cerca de ${brl(o.cost)})` : ''}`).join('\n'); navigator.clipboard?.writeText(`Meu plano de upgrade\n${l}\n${shareUrl()}`).then(() => { b.textContent = 'Lista copiada'; }, () => { b.textContent = 'O navegador bloqueou a cópia'; }); },
 };
 document.addEventListener('click', e => {
@@ -354,12 +361,17 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-a],[data-part],[data-opt],[data-tab],[data-rm]'); if (!t) return;
   if (t.dataset.a) A[t.dataset.a]?.(e, t); else if (t.dataset.part) openPart(t.dataset.part); else if (t.dataset.opt) pickOpt(+t.dataset.opt); else if (t.dataset.rm) { delete S.plan[t.dataset.rm]; tidyPlan(S.setup, S.plan); S.step === 'part' ? partView() : lab(); top(); planDlg(); } else if (t.dataset.tab) { if (t.dataset.tab === '1') next(); else { formTab = 0; form(); } }
 });
+/** clique num botão da Amazon: um evento geral e um da peça. O auxclick pega o botão do meio do mouse */
+for (const t of ['click', 'auxclick']) document.addEventListener(t, e => {
+  const a = e.target.closest?.('[data-amz]'); if (!a || e.button > 1) return;
+  evento('amazon', 'Clicou na Amazon'); evento('amazon-' + a.dataset.amz, `Amazon: ${PART_INFO[a.dataset.amz].name}`);
+});
 addEventListener('keydown', e => { if (dlg.open || e.target.matches('input,textarea,select')) return; if (S.step === 'part') { const i = PARTS.indexOf(S.part); if (e.key === 'Escape') go('lab'); if (e.key === 'ArrowRight') openPart(PARTS[(i + 1) % PARTS.length]); if (e.key === 'ArrowLeft') openPart(PARTS.at(i - 1)); } });
 ui.addEventListener('submit', e => e.preventDefault());
 ui.addEventListener('pointerover', e => { const c = e.target.closest('.card'); if (c && stage.state) stage.state.hover = c.dataset.part; }); ui.addEventListener('pointerout', e => { if (e.target.closest('.card') && stage.state) stage.state.hover = null; });
 
 (async () => {
   try { await Promise.race([Promise.all([document.fonts.load('800 40px Archivo'), document.fonts.load('500 40px Archivo')]), new Promise(r => setTimeout(r, 1500))]); } catch { /* segue com a fonte do sistema */ }
-  boot3d(); const m = location.hash.match(/^#pc=([\w-]+)/); if (m) { S.rival = unpack(m[1]); if (S.rival) S.rivalHash = m[1]; } try { history.replaceState({ step: 'intro' }, '', home()); } catch { /* idem */ }
+  boot3d(); const m = location.hash.match(/^#pc=([\w-]+)/); if (m) { S.rival = unpack(m[1]); if (S.rival) S.rivalHash = m[1]; } visita(); if (S.rival) evento('desafio', 'Abriu um desafio'); try { history.replaceState({ step: 'intro' }, '', home()); } catch { /* idem */ }
   go('intro', false); setTimeout(() => S.step === 'intro' && innerWidth >= 900 && talk('pino'), 1400);
 })();

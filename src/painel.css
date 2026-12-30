@@ -1,0 +1,11 @@
+#painel{max-width:1120px;margin:auto;padding:104px 28px 56px}#top{position:absolute}
+#painel h1{font-size:clamp(30px,4vw,54px);max-width:18ch}#painel h1 em{font-style:normal;color:var(--blue)}#painel h2{margin:44px 0 16px}
+.cab{display:flex;justify-content:space-between;align-items:flex-end;gap:24px 40px}.cab .seg{flex:none;width:290px}.quando{color:var(--mute);margin-bottom:8px}.msg{margin:28px 0;max-width:60ch;font-size:18px}
+.aviso{border:1px solid var(--hot);background:var(--paper);padding:10px 16px;border-radius:3px;margin-bottom:28px}
+.etapas{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.etapa{display:grid;justify-items:start;gap:2px;text-align:left;background:linear-gradient(var(--ink),var(--ink)) 0 0/28px 3px no-repeat,var(--paper);border:1px solid var(--line);border-radius:2px;padding:18px;transition:border-color .15s}.etapa svg{width:72px;height:72px;margin-bottom:8px}.etapa b{font-size:36px;font-stretch:114%;line-height:1.1}.etapa small{font-size:14px;color:var(--mute);min-height:21px}.etapa[aria-pressed=true]{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}@media(hover:hover){.etapa:hover{border-color:var(--blue)}}
+.duas{display:grid;grid-template-columns:3fr 2fr;gap:0 56px}
+.barras li{display:grid;grid-template-columns:130px 1fr 52px;gap:14px;align-items:center;padding:7px 0}.barras i{height:14px}.barras u{display:block;height:100%;background:var(--blue);border-radius:0 4px 4px 0;transition:width .4s var(--ease)}.barras b{text-align:right;font-variant-numeric:tabular-nums}@media(hover:hover){.barras li:hover{background:#e9eeff}}
+.grande{font-size:18px;margin-bottom:8px}.grande b{display:block;font-size:48px;font-stretch:114%;line-height:1.1}.eu{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}.eu input{width:20px;height:20px;accent-color:var(--blue);flex:none}.rodape{margin-top:36px;border-top:1px solid var(--line);padding-top:16px}
+@media(max-width:899px){#painel{padding:84px 20px 40px}.cab{flex-direction:column;align-items:stretch}.cab .seg{width:auto}.etapas{grid-template-columns:1fr 1fr}.etapa{padding:14px}.etapa svg{width:52px;height:52px}.etapa b{font-size:28px}.duas{grid-template-columns:1fr}.barras li{grid-template-columns:120px 1fr 44px;gap:10px}}
+@media(max-width:380px){#painel{padding-top:132px}}
