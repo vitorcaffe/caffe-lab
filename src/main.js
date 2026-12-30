@@ -1,6 +1,6 @@
 import { SITE, MARCA } from './config.js';
 import { GPUS, CPUS, GAMES, WORKS, RES, PARTS, PART_INFO, COOLERS, SOCKETS, PRICE_DATE } from './data.js';
-import { findPart, parsePaste, resolve, verdicts, options, fps, target, fmtGb, short, wikiTitle } from './engine.js';
+import { findPart, parsePaste, resolve, verdicts, options, fps, target, ramFor, tidyPlan, planItems, fmtGb, short, wikiTitle } from './engine.js';
 import { lookup, gShop, gWeb } from './live.js';
 import { createStage } from './scene.js';
 
@@ -115,12 +115,15 @@ function setupCombo(inp) {
   const close = () => { ul.hidden = true; inp.setAttribute('aria-expanded', 'false'); inp.removeAttribute('aria-activedescendant'); act = -1; };
   const choose = n => { inp.value = n; S.setup[id] = n; close(); changed(); };
   const show = () => {
-    const ws = inp.value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
-    items = ws.length ? list.filter(p => { const n = (p.brand + ' ' + p.name).toLowerCase().replace(/[^a-z0-9]+/g, ' '); return ws.every(w => n.includes(w)); }).sort((a, b) => a.name.length - b.name.length).slice(0, 7) : [];
+    const ws = inp.value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/^r([3579])\b/, 'ryzen $1').split(' ').filter(Boolean);
+    const find = ws => list.filter(p => { const n = (p.brand + ' ' + p.name).toLowerCase().replace(/[^a-z0-9]+/g, ' '); return ws.every(w => n.includes(w)); });
+    // Intel com F é o mesmo processador sem vídeo integrado: "12400F" sugere o 12400
+    let hit = ws.length ? find(ws) : []; const noF = !hit.length && id === 'cpu'; if (noF) hit = find(ws.map(w => w.replace(/^(\d{4,5}k?)f$/, '$1'))).filter(p => p.brand === 'Intel');
+    items = ws.length ? hit.sort((a, b) => a.name.length - b.name.length).slice(0, innerWidth < 900 ? 4 : 7) : [];
     if (items.length === 1 && items[0].name === inp.value) items = [];
-    ul.innerHTML = items.map((p, i) => `<li role="option" id="o-${id}-${i}" data-i="${i}">${esc(p.name)}<small>${esc(id === 'cpu' ? short(p.socket) : p.vram ? p.vram + ' GB' : '')}</small></li>`).join(''); ul.hidden = !items.length; inp.setAttribute('aria-expanded', String(!!items.length)); act = -1;
+    ul.innerHTML = items.map((p, i) => `<li role="option" id="o-${id}-${i}" data-i="${i}">${esc(p.name)}<small>${esc(id === 'cpu' ? (noF ? 'vale para a versão F' : short(p.socket)) : p.vram ? p.vram + ' GB' : '')}</small></li>`).join(''); ul.hidden = !items.length; inp.setAttribute('aria-expanded', String(!!items.length)); act = -1;
   };
-  inp.addEventListener('input', () => { S.setup[id] = inp.value; S.example = false; show(); hints(); clearTimeout(inp._t); inp._t = setTimeout(preview, 350); });
+  inp.addEventListener('input', () => { S.setup[id] = inp.value; S.example = false; show(); hints(); recheck(); clearTimeout(inp._t); inp._t = setTimeout(preview, 350); });
   inp.addEventListener('focus', show); inp.addEventListener('blur', () => setTimeout(close, 150));
   inp.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !ul.hidden) { e.stopPropagation(); close(); }
@@ -138,20 +141,26 @@ function hints() {
 /** o PC vai aparecendo no pódio enquanto a pessoa preenche */
 function preview() {
   if (S.step !== 'form') return; const s = S.setup, on = [];
-  const cpu = findPart(CPUS, s.cpu); if (cpu) { on.push('cpu', 'board'); if (s.cooler) on.push('cooler'); if (!s.ramType) { s.ramType = SOCKETS[cpu.socket].ram[0]; const r = $(`[name=ramType][value=${s.ramType}]`); if (r) r.checked = true; } }
+  const cpu = findPart(CPUS, s.cpu); if (cpu) { on.push('cpu', 'board'); if (s.cooler) on.push('cooler'); const type = ramFor(s); if (s.ramType !== type) { s.ramType = type; const r = $(`[name=ramType][value=${s.ramType}]`); if (r) r.checked = true; } }
   if (findPart(GPUS, s.gpu) && !findPart(GPUS, s.gpu).igpu) on.push('gpu'); if (s.ram) on.push('ram'); if (s.ssdKind) on.push('ssd'); if (+s.psu) on.push('psu'); if (s.hz || s.res) on.push('monitor');
   if (on.length) stage.build(resolve(s), screenText(resolve(s)), false, on); else stage.reset();
 }
-const changed = () => { S.example = false; hints(); preview(); };
+const changed = () => { S.example = false; hints(); recheck(); preview(); };
 ui.addEventListener('change', e => {
   const t = e.target, n = t.name; if (t.dataset.q) { S.goal[t.dataset.q] = t.dataset.q === 'hz' ? +t.value : t.value; const q = t.dataset.q; hideBubble(); lab(); $(`[data-q=${q}]`).focus(); if (!S.example) store.set('pc', { setup: S.setup, goal: S.goal }); return; } if (!n || S.step !== 'form') return;
   if (n === 'games' || n === 'works') { S.goal[n] = $$(`[name=${n}]:checked`).map(i => i.value); $('#err').textContent = ''; if (n === 'games' && t.checked) stage.react(['pino', 'ohm', 'fita'][S.goal.games.length % 3]); return; }
   if (n === 'gres') S.goal.res = t.value; else if (n === 'ghz') S.goal.hz = +t.value; else { if (n !== 'ram') S.more = true; S.setup[n] = ['ram', 'ssdGb', 'psu', 'hz'].includes(n) ? +t.value : t.value; changed(); }
 });
-function next() {
+function missing() {
   const s = S.setup, miss = []; if (!s.cpu.trim()) miss.push('o processador'); if (!s.gpu.trim()) miss.push('a placa de vídeo'); if (!s.ram) miss.push('a quantidade de memória RAM');
-  if (miss.length) { $('#err').textContent = `${miss.length > 1 ? 'Faltam' : 'Falta'} ${miss.length > 1 ? miss.slice(0, -1).join(', ') + ' e ' + miss.at(-1) : miss[0]}. O resto a gente completa com valores comuns.`; (!s.cpu.trim() ? $('#f-cpu') : !s.gpu.trim() ? $('#f-gpu') : $('[name=ram]')).focus(); return; }
-  const cpu = findPart(CPUS, s.cpu); s.ramType ||= cpu ? SOCKETS[cpu.socket].ram[0] : 'DDR4'; s.ssdKind ||= 'sata'; s.ssdGb ||= 480; s.cooler ||= 'box'; s.res ||= '1080p'; s.hz ||= 60; s.psu ||= 0;
+  return miss.length ? `${miss.length > 1 ? 'Faltam' : 'Falta'} ${miss.length > 1 ? miss.slice(0, -1).join(', ') + ' e ' + miss.at(-1) : miss[0]}. O resto a gente completa com valores comuns.` : '';
+}
+/** o aviso acompanha o preenchimento e some quando não falta mais nada */
+const recheck = () => { const e = $('#err'); if (e?.textContent) e.textContent = missing(); };
+function next() {
+  const s = S.setup, miss = missing();
+  if (miss) { $('#err').textContent = miss; (!s.cpu.trim() ? $('#f-cpu') : !s.gpu.trim() ? $('#f-gpu') : $('[name=ram]')).focus(); return; }
+  s.ramType = ramFor(s); s.ssdKind ||= 'sata'; s.ssdGb ||= 480; s.cooler ||= 'box'; s.res ||= '1080p'; s.hz ||= 60; s.psu ||= 0;
   if (!S.goal.games.length && !S.goal.works.length) { S.goal.res = s.res; S.goal.hz = s.hz; } formTab = 1; form(); scrollTo(0, 0); $('#form').scrollTop = 0;
 }
 function detect() {
@@ -189,7 +198,7 @@ const headline = c => {
   const names = { cpu: 'o processador', gpu: 'a placa de vídeo', ram: 'a memória RAM', board: 'a placa-mãe', ssd: 'o armazenamento', psu: 'a fonte', cooler: 'a refrigeração', monitor: 'o monitor' };
   if (!c.limiter) return PARTS.some(p => c.v[p].s === 'unknown') ? 'Nada parece segurar este PC, mas faltam dados de alguma peça' : 'Nada segura este PC. Guarde o dinheiro';
   if (c.limiter === 'monitor') return 'O PC já entrega. Quem limita agora é <em>o monitor</em>';
-  return c.v[c.limiter].s === 'swap' ? `Quem mais segura este PC é <em>${names[c.limiter]}</em>` : `Ele dá conta. O próximo passo é <em>${names[c.limiter]}</em>`;
+  return c.v[c.limiter].s === 'swap' ? `Quem mais segura este PC é <em>${names[c.limiter]}</em>` : `${c.reach != null && c.reach < 0.95 ? 'Falta pouco para a sua meta' : 'Ele dá conta'}. O próximo passo é <em>${names[c.limiter]}</em>`;
 };
 function lab() {
   const c = calc(), base = calc({}), pw = power(c.pc), pw0 = power(base.pc), n = Object.keys(S.plan).length; stage.build(c.pc, screenText(c.pc), false);
@@ -228,7 +237,7 @@ function partView() {
    <div class="host">${face(P.host)}<p><b>${NAMES[P.host]}</b>${esc(P.role)} ${esc(v.t)}</p></div>
    ${specs(id, c.pc)}
    <h2>${!opts.length ? 'O que fazer' : okNow ? 'Não precisa trocar. Se quiser ir além' : 'Opções de troca'}</h2>
-   ${opts.length ? `<ul class="opts">${opts.map((o, k) => `<li class="${cur?.name === o.name ? 'sel' : ''} ${o.tag === 'Recomendada' && !okNow ? 'rec' : ''}"><div><small>${okNow ? 'Opcional' : o.tag}</small><strong>${esc(o.name)}</strong><p>${o.notes.filter(Boolean).map(esc).join('. ').replace(/(^|\. )([a-zà-ú])/g, (m, a, b) => a + b.toUpperCase())}.</p>${effect(o, rest, id)}</div><div class="buy"><b>${o.cost ? `<small>a partir de</small>${brl(o.cost)}` : '<small>preço na busca</small>'}</b><button class="btn ${cur?.name === o.name ? 'on' : ''}" data-opt="${k}" aria-pressed="${cur?.name === o.name}">${cur?.name === o.name ? 'No plano' : 'Testar no PC'}</button><a class="link" href="${esc(gShop(o.query))}" target="_blank" rel="noopener">Preço no Google</a></div></li>`).join('')}</ul>` : `<p class="empty">${id === 'board' ? 'A placa-mãe entra junto quando você troca o processador. Veja as opções no setor do processador.' : c.v[id].s === 'ok' ? 'Você já está no topo do que a nossa base tem. Invista em outra peça.' : 'Não temos uma opção melhor na base para este caso. Use a busca do Google abaixo.'}</p>`}
+   ${opts.length ? `<ul class="opts">${opts.map((o, k) => `<li class="${cur?.name === o.name ? 'sel' : ''} ${o.tag === 'Recomendada' && !okNow ? 'rec' : ''}"><div><small>${okNow ? 'Opcional' : o.tag}</small><strong>${esc(o.name)}</strong><p>${o.notes.filter(Boolean).map(esc).join('. ').replace(/(^|\. )([a-zà-ú])/g, (m, a, b) => a + b.toUpperCase())}.</p>${effect(o, rest, id)}</div><div class="buy"><b>${o.cost ? `<small>a partir de</small>${brl(o.cost)}` : '<small>preço na busca</small>'}</b><button class="btn ${cur?.name === o.name ? 'on' : ''}" data-opt="${k}" aria-pressed="${cur?.name === o.name}">${cur?.name === o.name ? 'No plano' : 'Testar no PC'}</button><a class="link" href="${esc(gShop(o.query))}" target="_blank" rel="noopener">Preço no Google</a></div></li>`).join('')}</ul>` : `<p class="empty">${id === 'board' && c.pc.board.fresh ? `A placa-mãe nova já entra junto com o ${esc(S.plan.cpu.name)}, que está no seu plano.` : id === 'board' ? 'A placa-mãe entra junto quando você troca o processador. Veja as opções no setor do processador.' : c.v[id].s === 'ok' ? 'Você já está no topo do que a nossa base tem. Invista em outra peça.' : 'Não temos uma opção melhor na base para este caso. Use a busca do Google abaixo.'}</p>`}
    <h2>Direto da internet</h2><div class="web" id="web"><p class="load">Buscando na Wikipédia…</p></div>
    <p class="glinks"><a href="${esc(gWeb(`${q} análise e testes`))}" target="_blank" rel="noopener">Testes no Google</a>${opts.length ? '' : `<a href="${esc(gShop(q))}" target="_blank" rel="noopener">Lojas no Google</a>`}<a href="${esc(gWeb(`${q} problemas comuns`))}" target="_blank" rel="noopener">Problemas comuns</a></p>
    <h2>Antes de comprar</h2><ul class="tips">${P.tips.map(t => `<li>${t}</li>`).join('')}</ul></article>`;
@@ -253,7 +262,7 @@ async function loadWeb(id, pc) {
 }
 function pickOpt(k) {
   const id = S.part, o = S.opts[k], y = $('.sector').scrollTop, py = scrollY; if (S.plan[id]?.name === o.name) delete S.plan[id]; else { S.plan[id] = o; stage.react(PART_INFO[id].host); }
-  partView(); top(); $('.sector').scrollTop = y; scrollTo(0, py); $$('[data-opt]')[k]?.focus({ preventScroll: true }); $('#live').textContent = S.plan[id] ? `${o.name} entrou no plano` : `${o.name} saiu do plano`;
+  tidyPlan(S.setup, S.plan); partView(); top(); $('.sector').scrollTop = y; scrollTo(0, py); $$('[data-opt]')[k]?.focus({ preventScroll: true }); $('#live').textContent = S.plan[id] ? `${o.name} entrou no plano` : `${o.name} saiu do plano`;
 }
 
 // ---------- falas ----------
@@ -282,9 +291,9 @@ function talk(id) {
 function open(html, cls = '') { dlg.className = cls; dlg.innerHTML = `<button class="x" data-a="close" aria-label="Fechar">×</button>${html}`; if (!dlg.open) dlg.showModal(); }
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 function planDlg() {
-  const e = Object.entries(S.plan), sum = e.reduce((s, [, o]) => s + (o.cost || 0), 0), miss = e.some(([, o]) => !o.cost), a = calc({}), b = calc(), g = GAMES.filter(x => S.goal.games.includes(x.id));
-  open(`<h2>Meu plano de upgrade</h2>${!e.length ? '<p>Seu plano está vazio. Abra uma peça e aperte “Testar no PC”: ela entra aqui e o resultado muda na hora.</p>' : `<ul class="plan">${e.map(([p, o]) => `<li><div><small>${PART_INFO[p].name}</small><strong>${esc(o.name)}</strong>${p === 'cpu' && !o.same && o.partCost ? `<p>${esc(o.notes[0])}</p>` : ''}</div><b>${o.cost ? brl(o.cost) : 'a pesquisar'}</b><button class="link" data-rm="${p}">Tirar</button></li>`).join('')}</ul>
-   <p class="sum">Total de referência <b>${brl(sum)}</b></p>${miss ? '<p class="fine">As peças “a pesquisar” ficaram fora da soma.</p>' : ''}${g.length ? `<ul class="fps wide">${g.map(x => fpsRow(x, b.pc, a.pc)).join('')}</ul>` : ''}${b.limiter && b.v[b.limiter].s === 'swap' ? `<p>Com essas trocas, quem passa a segurar é: <b>${PART_INFO[b.limiter].name.toLowerCase()}</b>. ${esc(b.v[b.limiter].t)}</p>` : ''}
+  const e = planItems(S.plan), sum = e.reduce((s, o) => s + (o.cost || 0), 0), miss = e.some(o => !o.cost), a = calc({}), b = calc(), g = GAMES.filter(x => S.goal.games.includes(x.id));
+  open(`<h2>Meu plano de upgrade</h2>${!e.length ? '<p>Seu plano está vazio. Abra uma peça e aperte “Testar no PC”: ela entra aqui e o resultado muda na hora.</p>' : `<ul class="plan">${e.map(o => `<li><div><small>${PART_INFO[o.part].name}</small><strong>${esc(o.name)}</strong>${o.note ? `<p>${esc(o.note)}</p>` : ''}</div><b>${o.cost ? brl(o.cost) : 'a pesquisar'}</b><button class="link" data-rm="${o.part}">Tirar</button></li>`).join('')}</ul>
+   <p class="sum">Total de referência <b>${brl(sum)}</b></p>${miss ? '<p class="fine">As peças “a pesquisar” ficaram fora da soma.</p>' : ''}${g.length ? `<ul class="fps inplan">${g.map(x => fpsRow(x, b.pc, a.pc)).join('')}</ul>` : ''}${b.limiter && b.v[b.limiter].s === 'swap' ? `<p>Com essas trocas, quem passa a segurar é: <b>${PART_INFO[b.limiter].name.toLowerCase()}</b>. ${esc(b.v[b.limiter].t)}</p>` : ''}
    <p class="fine">Preços vistos em lojas brasileiras até ${PRICE_DATE}. Mudam todo dia: confirme antes de comprar.</p><div class="row"><button class="btn" data-a="copyPlan">Copiar a lista</button></div>`}`);
 }
 function cupDlg() { const p = power(calc().pc); open(`<h2>${p ? `${p.name}, intensidade ${p.n}` : 'Intensidade'}</h2><p>${p ? p.line + ' ' : 'Falta reconhecer o processador ou a placa de vídeo. '}A intensidade vai de 1 a 13, como no café, e mede a força do PC inteiro. A placa de vídeo pesa 60%, o processador 25%, a memória 10% e o armazenamento 5%.</p><ol class="cups">${CUPS.map((c, i) => `<li class="${p?.name === c[1] ? 'on' : ''}">${cupSvg(Math.max(1, c[0] + 1))}<b>${c[1]}</b><small>${Math.max(1, c[0])} a ${(CUPS[i + 1]?.[0] ?? 14) - 1}</small></li>`).join('')}</ol>`); }
@@ -330,12 +339,12 @@ const A = {
   seeRival() { S.setup = { ...S.rival.setup }; S.goal = structuredClone(S.rival.goal); if (!S.goal.games.length && !S.goal.works.length) S.goal.games = ['cs2']; S.plan = {}; S.example = true; S.visiting = true; scan(); },
   explode(e, b) { const v = !body.classList.contains('exploded'); body.classList.toggle('exploded', v); stage.explode(v); b.setAttribute('aria-pressed', String(v)); b.textContent = v ? 'Montar de volta' : 'Desmontar'; },
   copyLink() { copy(shareUrl(), 'Link copiado.'); },
-  copyPlan(e, b) { const l = Object.entries(S.plan).map(([p, o]) => `${PART_INFO[p].name}: ${o.name}${o.cost ? ` (cerca de ${brl(o.cost)})` : ''}`).join('\n'); navigator.clipboard?.writeText(`Meu plano de upgrade\n${l}\n${shareUrl()}`).then(() => { b.textContent = 'Lista copiada'; }, () => { b.textContent = 'O navegador bloqueou a cópia'; }); },
+  copyPlan(e, b) { const l = planItems(S.plan).map(o => `${PART_INFO[o.part].name}: ${o.name}${o.note ? ` (${o.note})` : ''}${o.cost ? ` (cerca de ${brl(o.cost)})` : ''}`).join('\n'); navigator.clipboard?.writeText(`Meu plano de upgrade\n${l}\n${shareUrl()}`).then(() => { b.textContent = 'Lista copiada'; }, () => { b.textContent = 'O navegador bloqueou a cópia'; }); },
 };
 document.addEventListener('click', e => {
   const gm = e.target.closest('[data-game]'); if (gm) { S.shown = gm.dataset.game; const pc = calc().pc; stage.build(pc, screenText(pc), false); $$('[data-game]').forEach(b => b.classList.toggle('on', b === gm)); return; }
   const t = e.target.closest('[data-a],[data-part],[data-opt],[data-tab],[data-rm]'); if (!t) return;
-  if (t.dataset.a) A[t.dataset.a]?.(e, t); else if (t.dataset.part) openPart(t.dataset.part); else if (t.dataset.opt) pickOpt(+t.dataset.opt); else if (t.dataset.rm) { delete S.plan[t.dataset.rm]; S.step === 'part' ? partView() : lab(); top(); planDlg(); } else if (t.dataset.tab) { if (t.dataset.tab === '1') next(); else { formTab = 0; form(); } }
+  if (t.dataset.a) A[t.dataset.a]?.(e, t); else if (t.dataset.part) openPart(t.dataset.part); else if (t.dataset.opt) pickOpt(+t.dataset.opt); else if (t.dataset.rm) { delete S.plan[t.dataset.rm]; tidyPlan(S.setup, S.plan); S.step === 'part' ? partView() : lab(); top(); planDlg(); } else if (t.dataset.tab) { if (t.dataset.tab === '1') next(); else { formTab = 0; form(); } }
 });
 addEventListener('keydown', e => { if (dlg.open || e.target.matches('input,textarea,select')) return; if (S.step === 'part') { const i = PARTS.indexOf(S.part); if (e.key === 'Escape') go('lab'); if (e.key === 'ArrowRight') openPart(PARTS[(i + 1) % PARTS.length]); if (e.key === 'ArrowLeft') openPart(PARTS.at(i - 1)); } });
 ui.addEventListener('submit', e => e.preventDefault());

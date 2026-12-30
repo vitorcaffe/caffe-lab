@@ -18,10 +18,10 @@ export function findPart(list, text) {
   const raw = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const hay = raw.replace(/[^a-z0-9]+/g, ' ');
   let best = null, bestScore = 0;
-  const saysIntel = /\bi[3579]\b|\bcore\b|intel|xeon|ultra/.test(hay), saysAmd = /ryzen|\bamd\b|athlon/.test(hay);
+  const saysIntel = /\bi[3579]\b|\bcore\b|intel|xeon|ultra/.test(hay), saysAmd = /ryzen|\br[3579] ?\d{4}|\bamd\b|athlon/.test(hay);
   for (const [key, p] of keyed(list)) {
     if (!isGpu && ((saysIntel && !saysAmd && p.brand === 'AMD') || (saysAmd && !saysIntel && p.brand === 'Intel'))) continue;
-    if (p.igpu && !/vega \d|780m|760m|uhd|integrad/.test(hay)) continue;
+    if (p.igpu && !/vega \d|780m|760m|uhd|intel(?: r)? hd|integrad/.test(hay)) continue;
     const rx = keyRegex(p, isGpu);
     const m = rx && hay.match(rx);
     if (m && key.length > bestScore) { best = p; bestScore = key.length; }
@@ -37,14 +37,16 @@ function keyRegex(p, isGpu) {
   if (rxCache.has(p)) return rxCache.get(p);
   let rx;
   if (isGpu) {
-    if (p.igpu) rx = /780M|760M|Vega/.test(p.name) ? new RegExp(p.name.match(/780M|760M|Vega \d+/)[0].toLowerCase().replace(' ', ' ?') + '\\b') : /UHD/.test(p.name) ? /uhd/ : /integrad/;
+    if (p.igpu) rx = /780M|760M|Vega/.test(p.name) ? new RegExp(p.name.match(/780M|760M|Vega \d+/)[0].toLowerCase().replace(' ', ' ?') + '\\b') : /UHD/.test(p.name) ? /uhd|intel(?: r)? hd/ : /integrad/;
     else {
       const parts = p.name.toLowerCase().split(' ');
       const mem = /gb$/.test(parts.at(-1)) ? parts.pop() : null;
       const [fam, ...rest] = parts;
       // sufixos (ti, super, xt...) não citados pela chave não podem aparecer logo depois
       const body = rest.join(' ?');
-      rx = new RegExp(`\\b${/^\d{3,4}$/.test(rest[0]) ? `(?:${fam} ?)?` : `${fam} ?`}${body}(?! ?(?:ti|super|xtx|xt|gre|s)\\b)${mem ? `(?:.*?\\b${mem.replace('gb', ' ?gb')}\\b)` : ''}(?![0-9])`);
+      // número de 3 dígitos sozinho pode ser a potência da fonte ("650W"): exige a família ou o começo do texto
+      const pre = /^\d{4}$/.test(rest[0]) ? `\\b(?:${fam} ?)?` : /^\d{3}$/.test(rest[0]) ? `(?:\\b(?:${fam}|geforce|radeon|placa|video) ?|^ ?)` : `\\b${fam} ?`;
+      rx = new RegExp(`${pre}${body}(?! ?(?:ti|super|xtx|xt|gre|s)\\b)${mem ? `(?:.*?\\b${mem.replace('gb', ' ?gb')}\\b)` : ''}(?![0-9])`);
     }
   } else {
     let n = p.name.toLowerCase();
@@ -62,9 +64,11 @@ function keyRegex(p, isGpu) {
 export function parsePaste(text) {
   const t = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const out = {};
-  const gpu = findPart(GPUS, text.split(/\n/).find(l => /rtx|gtx|\brx ?\d|radeon|geforce|\barc\b|\bgt ?\d/i.test(l)) || '');
+  // tira antes o que parece placa de vídeo e não é: "R7 5700X" e "i5-7600" (processador), "HD 7200rpm" (disco)
+  const noCpu = text.replace(/\b(?:ryzen ?[3579]|r[3579])[ -]?\d{4}\w*|\bi[3579][ -]?\d{4,5}\w*|\b\d{4,5} ?rpm\b/gi, ' ');
+  const gpu = noCpu.split(/\n|,|;|\+/).filter(l => /rtx|gtx|\brx ?\d|radeon|geforce|\barc\b|\bgt ?\d|\br[79] ?\d{3}|\bhd ?7\d{3}/i.test(l)).map(l => findPart(GPUS, l)).find(Boolean);
   if (gpu) out.gpu = gpu.name;
-  const cpuLine = text.split(/\n|,|;|\+/).find(l => /ryzen|core|\bi[3579]\b|xeon|athlon|\bfx\b/i.test(l) && findPart(CPUS, l));
+  const cpuLine = text.split(/\n|,|;|\+/).find(l => /ryzen|core|\bi[3579]\b|\br[3579][ -]?\d{4}|xeon|athlon|pentium|\bfx\b/i.test(l) && findPart(CPUS, l));
   const cpu = cpuLine && findPart(CPUS, cpuLine);
   if (cpu) out.cpu = cpu.name;
   const type = t.match(/ddr ?([345])/); if (type) out.ramType = 'DDR' + type[1];
@@ -85,6 +89,24 @@ export function parsePaste(text) {
 }
 const nearest = (arr, v) => arr.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
 
+/** Tipo de memória do PC: o que a pessoa marcou, se o processador aceitar. */
+export function ramFor(setup) {
+  const ok = SOCKETS[findPart(CPUS, setup.cpu)?.socket]?.ram;
+  return !ok ? setup.ramType || 'DDR4' : ok.includes(setup.ramType) ? setup.ramType : ok[0];
+}
+/** Tira do plano o que deixou de servir: placa-mãe que já vem com o processador e memória de outro tipo. */
+export function tidyPlan(setup, plan) {
+  if (plan.cpu && !plan.cpu.same) delete plan.board;
+  const ram = resolve(setup, { cpu: plan.cpu }).ram;
+  if (plan.ram && (plan.ram.type !== ram.type || plan.ram.gb <= ram.gb)) delete plan.ram;
+  return plan;
+}
+/** Itens do plano com o preço certo: se a memória foi escolhida à parte, ela sai do pacote do processador. */
+export const planItems = plan => Object.entries(plan).map(([part, o]) => {
+  const dup = part === 'cpu' && o.kit && plan.ram, cost = dup ? o.cost - (o.kit.price || 0) : o.cost;
+  return { part, name: o.name, cost, note: part === 'cpu' && !o.same ? `troca junto: ${o.board.toLowerCase()}${o.kit && !dup ? ` e ${o.kit.name}` : ''}` : '' };
+});
+
 /** Junta o setup digitado com os dados da base e com as peças do plano. */
 export function resolve(setup, plan = {}) {
   let cpu = findPart(CPUS, setup.cpu) || { name: setup.cpu || 'Não informado', unknown: true, score: null, mt: null, socket: null, w: 100 };
@@ -92,14 +114,15 @@ export function resolve(setup, plan = {}) {
   const sock = SOCKETS[cpu.socket];
   const pc = {
     cpu, gpu,
-    ram: { gb: +setup.ram || 8, type: setup.ramType || sock?.ram[0] || 'DDR4' },
+    ram: { gb: +setup.ram || 8, type: ramFor(setup) },
     ssd: { kind: setup.ssdKind || 'sata', gb: +setup.ssdGb || 480 },
     psu: { w: +setup.psu || 0 },
     cooler: COOLERS.find(c => c.id === setup.cooler) || COOLERS[0],
     monitor: { res: setup.res || '1080p', hz: +setup.hz || 60 },
     board: { name: setup.board || '', socket: cpu.socket },
   };
-  for (const o of Object.values(plan)) o.apply(pc);
+  // o processador vem primeiro: ele decide a placa-mãe e o tipo de memória das outras trocas
+  for (const k of ['cpu', ...Object.keys(plan).filter(k => k !== 'cpu')]) plan[k]?.apply(pc);
   return pc;
 }
 
@@ -137,35 +160,40 @@ export const psuNeed = pc => { const w = psuRaw(pc); return PSUS.find(p => p.w >
 export function verdicts(pc, goal) {
   const n = goalNeeds(goal), v = {};
   const works = WORKS.filter(w => goal.works.includes(w.id)), games = goal.games.length;
+  // quanto da meta cada jogo alcança; o pior manda. A placa sem memória de vídeo suficiente perde força aqui também
+  const list = GAMES.filter(g => goal.games.includes(g.id)), hits = list.map(g => { const f = fps(g, pc, goal); return f && f.v / target(g, goal); }).filter(x => x != null);
+  const reach = hits.length ? Math.min(...hits) : null;
+  const short4 = !pc.gpu.igpu && pc.gpu.score != null ? list.filter(g => pc.gpu.vram < g.vram).map(g => (g.k * pc.gpu.score * RES[goal.res].f * 0.8) / target(g, goal)) : [];
   const lvl = (r, a = 0.98, b = 0.72) => (r >= a ? 'ok' : r >= b ? 'watch' : 'swap');
   const rank = { ok: 0, watch: 1, swap: 2 }, worst = (...l) => l.sort((a, b) => rank[b] - rank[a])[0];
   if (pc.cpu.unknown) v.cpu = { s: 'unknown', t: 'Ainda não temos este modelo na base.' };
   else {
     const r = Math.min(pc.cpu.score / n.cpu, pc.cpu.mt / n.mt), s = lvl(r);
-    v.cpu = { s, r, t: s === 'ok' ? 'Dá conta do que você quer fazer.' : pc.cpu.mt / n.mt < pc.cpu.score / n.cpu ? 'Falta força para o trabalho que você escolheu.' : 'Segura o fps antes da placa de vídeo chegar ao limite.' };
+    v.cpu = { s, r, t: s === 'ok' ? 'Dá conta do que você quer fazer.' : pc.cpu.mt / n.mt < pc.cpu.score / n.cpu ? (works.length ? 'Falta força para o trabalho que você escolheu.' : 'Tem poucos núcleos para os jogos e programas de hoje.') : 'Segura o fps antes da placa de vídeo chegar ao limite.' };
   }
   if (pc.gpu.unknown) v.gpu = { s: 'unknown', t: 'Ainda não temos este modelo na base.' };
   else {
-    const r = pc.gpu.score / n.gpu; let s = lvl(r); const low = n.vram > 0 && pc.gpu.vram < n.vram && !(pc.gpu.igpu && s === 'ok');
+    const r = Math.min(pc.gpu.score / n.gpu, ...short4); let s = lvl(r); const low = n.vram > 0 && pc.gpu.vram < n.vram && !(pc.gpu.igpu && s === 'ok');
     if (low) s = worst(s, 'watch');
-    v.gpu = { s, r, t: s === 'ok' ? (r >= 1.2 ? 'Alcança a sua meta com folga.' : 'Alcança a sua meta.') : r < 0.98 ? `Entrega cerca de ${Math.round(Math.min(r, 0.97) * 100)}% da força que a sua meta pede.` : `A força basta, mas ${n.vram} GB de memória de vídeo seria o ideal.` };
+    v.gpu = { s, r, t: s === 'ok' ? (r >= 1.2 ? 'Alcança a sua meta com folga.' : 'Alcança a sua meta.') : r < 0.98 ? `Entrega cerca de ${Math.round(Math.min(r, 0.97) * 100)}% da força que a sua meta pede.` : `A força basta. O ideal seriam ${n.vram} GB de memória.` };
   }
   v.ram = { s: pc.ram.gb >= n.ram ? 'ok' : pc.ram.gb >= n.ram / 2 && pc.ram.gb >= 16 ? 'watch' : 'swap', t: pc.ram.gb >= n.ram ? 'Quantidade certa para a sua meta.' : `Para a sua meta, o ideal são ${n.ram} GB.` };
   const slow = pc.ssd.kind === 'hdd', small = pc.ssd.gb < n.gb * 0.9;
   v.ssd = { s: slow ? 'swap' : small ? 'watch' : 'ok', t: slow ? 'HD é a peça que mais deixa o PC lento no dia a dia.' : small ? `Tudo o que você escolheu ocupa perto de ${fmtGb(n.gb)}.` : 'Rápido e com espaço para a sua meta.' };
   const need = psuNeed(pc);
-  v.psu = !pc.psu.w ? { s: 'unknown', t: `Não sabemos a potência. Para este PC, procure ${need} W.` } : { s: pc.psu.w >= psuRaw(pc) ? 'ok' : pc.psu.w >= psuRaw(pc) * 0.8 ? 'watch' : 'swap', t: pc.psu.w >= psuRaw(pc) ? 'Potência com folga segura.' : `Para este PC, o recomendado são ${need} W.` };
+  v.psu = !pc.psu.w ? { s: 'unknown', t: `Falta a potência. Este PC pede ${need} W.` } : { s: pc.psu.w >= psuRaw(pc) ? 'ok' : pc.psu.w >= psuRaw(pc) * 0.8 ? 'watch' : 'swap', t: pc.psu.w >= psuRaw(pc) ? 'Potência com folga segura.' : `Para este PC, o recomendado são ${need} W.` };
   const heat = pc.cpu.w, cw = pc.cooler.w;
-  v.cooler = pc.cpu.unknown ? { s: 'unknown', t: 'Depende do processador, que não reconhecemos.' } : { s: cw >= heat ? 'ok' : cw >= heat * 0.7 ? 'watch' : 'swap', t: cw >= heat ? 'Segura o calor do processador.' : `O processador chega perto de ${heat} W. Este cooler foi feito para menos.` };
+  v.cooler = pc.cpu.unknown ? { s: 'unknown', t: 'Depende do processador, que não reconhecemos.' } : { s: cw >= heat ? 'ok' : cw >= heat * 0.7 ? 'watch' : 'swap', t: cw >= heat ? 'Segura o calor do processador.' : `O processador chega a ${heat} W, e este cooler segura menos.` };
   const mr = Object.keys(RES), under = mr.indexOf(pc.monitor.res) < mr.indexOf(goal.res);
   v.monitor = { s: under || (games && pc.monitor.hz < goal.hz * 0.7) ? 'swap' : games && pc.monitor.hz < goal.hz * 0.95 ? 'watch' : 'ok', t: under ? `Sua meta é ${RES[goal.res].name}, e ele mostra menos que isso.` : games && pc.monitor.hz < goal.hz * 0.95 ? `Mostra até ${pc.monitor.hz} quadros por segundo. Sua meta é ${goal.hz}.` : 'Mostra tudo o que a sua meta pede.' };
   const dead = pc.cpu.socket && !['AM5', 'AM4', 'LGA1700', 'LGA1851'].includes(pc.cpu.socket);
-  v.board = !pc.cpu.socket ? { s: 'unknown', t: 'Precisamos do processador para saber o soquete.' } : dead ? { s: v.cpu.s === 'ok' ? 'watch' : 'swap', t: `Soquete ${short(pc.cpu.socket)}, de uma geração encerrada. Para evoluir o processador, troca junto.` } : { s: 'ok', t: 'Ainda existem processadores novos à venda para ela.' };
+  v.board = !pc.cpu.socket ? { s: 'unknown', t: 'Precisamos do processador para saber o soquete.' } : dead ? { s: v.cpu.s === 'ok' ? 'watch' : 'swap', t: 'Soquete já encerrado. Troca junto com o processador.' } : { s: 'ok', t: 'Ainda existem processadores novos à venda para ela.' };
   // peça que mais limita agora, para destacar
   const order = ['ram', 'gpu', 'cpu', 'ssd', 'psu', 'monitor', 'cooler', 'board'];
   const weak = ['ram', 'gpu', 'cpu'].some(k => v[k].s === 'swap' || v[k].s === 'watch' && v[k].r < 0.9);
-  const lim = order.filter(k => v[k].s === 'swap' && !(k === 'monitor' && weak)).sort((a, b) => (v[a].r ?? 0.6) - (v[b].r ?? 0.6))[0] || order.find(k => v[k].s === 'watch') || (v.monitor.s === 'swap' ? 'monitor' : null);
-  return { v, needs: n, limiter: lim };
+  // placa-mãe antiga só entra com o processador novo, então quem aparece é o processador
+  const lim = order.filter(k => v[k].s === 'swap' && k !== 'board' && !(k === 'monitor' && weak)).sort((a, b) => (v[a].r ?? 0.6) - (v[b].r ?? 0.6))[0] || order.filter(k => v[k].s === 'watch').sort((a, b) => (v[a].r ?? 0.97) - (v[b].r ?? 0.97))[0] || (v.monitor.s === 'swap' ? 'monitor' : null);
+  return { v, needs: n, limiter: lim, reach };
 }
 export const short = s => (s || '').replace(/ \(.*/, '');
 export const fmtGb = g => (g >= 1000 ? `${(g / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} TB` : `${Math.round(g / 10) * 10} GB`);
@@ -205,17 +233,17 @@ export function options(part, pc, goal) {
       if (!same && S.price == null) return null;
       const kit = !same && !ramOk ? RAM_KITS.find(k => k.type === S.ram[0] && k.gb >= Math.min(Math.max(pc.ram.gb, 16), 64)) : null;
       const extra = same ? 0 : S.price + (kit?.price || 0);
-      return { name: x.name, cost: x.price + extra, partCost: x.price, sat: sat(x), same, query: x.name,
+      return { name: x.name, cost: x.price + extra, partCost: x.price, sat: sat(x), same, kit, board: S.board, query: x.name,
         notes: [same ? 'encaixa na sua placa-mãe' : `troca junto: ${S.board.toLowerCase()}${kit ? ` e ${kit.name}` : ''}`, cur > 0 ? `${gain(x.score, cur)} em jogos` : null, curMt > 0 ? `${gain(x.mt, curMt)} em trabalho pesado` : null],
-        apply: p => { p.cpu = x; if (!same) { p.board = { name: S.board, socket: x.socket }; if (kit) p.ram = { gb: kit.gb, type: kit.type }; } else p.board = { ...p.board, socket: x.socket }; } };
+        apply: p => { p.cpu = x; if (!same) { p.board = { name: S.board, socket: x.socket, fresh: true }; if (kit) p.ram = { gb: kit.gb, type: kit.type, fresh: true }; } else p.board = { ...p.board, socket: x.socket }; } };
     }).filter(Boolean);
     const max = Math.max(0, ...c.map(o => o.sat)), need = Math.min(1, max);
     return orderTags(pickThree(c, o => o.sat >= need * 0.8, o => o.sat >= need, o => o.sat >= Math.min(1.25, max)));
   }
   if (part === 'ram') {
     const c = RAM_KITS.filter(k => k.type === pc.ram.type && k.gb > pc.ram.gb);
-    return c.slice(0, 3).map(k => ({ name: k.name, cost: k.price, query: k.name, tag: k.gb >= n.ram && !c.some(o => o.gb >= n.ram && o.gb < k.gb) ? TAGS[1] : k.gb < n.ram ? TAGS[0] : TAGS[2],
-      notes: [`substitui os ${pc.ram.gb} GB de hoje`, 'mesmo tipo que a sua placa-mãe usa'], apply: p => { if (p.ram.type === k.type) p.ram = { gb: Math.max(k.gb, p.ram.gb), type: k.type }; } }));
+    return c.slice(0, 3).map(k => ({ name: k.name, cost: k.price, type: k.type, gb: k.gb, query: k.name, tag: k.gb >= n.ram && !c.some(o => o.gb >= n.ram && o.gb < k.gb) ? TAGS[1] : k.gb < n.ram ? TAGS[0] : TAGS[2],
+      notes: [pc.ram.fresh ? `no lugar dos ${pc.ram.gb} GB que viriam com o processador` : `substitui os ${pc.ram.gb} GB de hoje`, 'mesmo tipo que a sua placa-mãe usa'], apply: p => { if (p.ram.type === k.type) p.ram = { gb: Math.max(k.gb, p.ram.gb), type: k.type }; } }));
   }
   if (part === 'ssd') {
     const old = !['AM5', 'AM4', 'LGA1700', 'LGA1851', 'LGA1200', 'LGA2011-3'].includes(pc.cpu.socket) && !/1151/.test(pc.cpu.socket || '1151');
@@ -240,7 +268,7 @@ export function options(part, pc, goal) {
   if (part === 'board') {
     const S = SOCKETS[pc.cpu.socket], live = ['AM4', 'AM5', 'LGA1700', 'LGA1851'].includes(pc.cpu.socket);
     // sem trocar o processador, só faz sentido uma placa do mesmo soquete
-    if (!live) return [];
+    if (!live || pc.board.fresh) return [];
     return [{ name: `${S.board} (${pc.cpu.socket}, ${pc.ram.type})`, cost: pc.cpu.socket === 'LGA1700' && pc.ram.type === 'DDR4' ? null : S.price, query: `${S.board} ${pc.ram.type}`, tag: 'Só se faltar encaixe', notes: ['aproveita o seu processador e a sua memória'], apply: p => { p.board = { name: S.board, socket: pc.cpu.socket }; } }];
   }
   return [];
@@ -255,7 +283,7 @@ export function wikiTitle(part, pc) {
     if (/Ryzen/.test(n)) { const s = +n.match(/\d{4}/)[0]; return s >= 9000 ? 'Zen 5' : s >= 7000 ? 'Zen 4' : /G|5\d{3}|4\d{3}/.test(n) && s >= 5000 ? 'Zen 3' : s >= 3000 && !/3[24]00G/.test(n) ? 'Zen 2' : s >= 2000 ? 'Zen+' : 'Zen (first generation)'; }
     if (/Ultra/.test(n)) return 'Arrow Lake (microprocessor)';
     const m = n.match(/i\d-(\d+)/); if (m) { const g = m[1].length === 5 ? +m[1].slice(0, 2) : +m[1][0]; return { 14: 'Raptor Lake', 13: 'Raptor Lake', 12: 'Alder Lake', 11: 'Rocket Lake', 10: 'Comet Lake', 9: 'Coffee Lake', 8: 'Coffee Lake', 7: 'Kaby Lake', 6: 'Skylake (microarchitecture)', 4: 'Haswell (microarchitecture)', 3: 'Ivy Bridge (microarchitecture)', 2: 'Sandy Bridge' }[g]; }
-    return /Xeon/.test(n) ? 'Xeon' : /Athlon/.test(n) ? 'Athlon' : 'AMD FX'; }
+    return /Pentium/.test(n) ? 'Pentium' : /Xeon/.test(n) ? 'Xeon' : /Athlon/.test(n) ? 'Athlon' : 'AMD FX'; }
   if (part === 'ram') return `${pc.ram.type} SDRAM`;
   if (part === 'ssd') return pc.ssd.kind === 'nvme' ? 'NVM Express' : pc.ssd.kind === 'hdd' ? 'Hard disk drive' : 'Solid-state drive';
   if (part === 'psu') return 'Power supply unit (computer)';
